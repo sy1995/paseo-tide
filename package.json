@@ -1,0 +1,35 @@
+{
+  "name": "paseo-tide",
+  "version": "0.2.0",
+  "description": "A multilingual conversation sidebar for Paseo with snooze, pins and host filters.",
+  "scripts": {
+    "test": "node --test test/*.mjs",
+    "check": "tsc",
+    "typecheck": "tsc"
+  },
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "sidebar"
+  ],
+  "author": "sy1995",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@getpaseo/plugin": "^0.22.4",
+    "@tanstack/react-query": "^5.108.10",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-native": "^0.81.6",
+    "react-test-renderer": "^19.3.1",
+    "typescript": "^5.9.3",
+    "zod": "4.6.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sy1995/paseo-tide.git"
+  }
+}

@@ -1,0 +1,318 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import ts from "typescript";
+import Renderer, { act } from "react-test-renderer";
+import { change } from "../shared/model.ts";
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const req = createRequire(import.meta.url);
+const agents = ["one", "two", "three"].map((id, i) => ({
+  id,
+  title: id,
+  ref: { key: id, id },
+  workspace: { key: "w" },
+  provider: "codex",
+  status: i === 1 ? "running" : "idle",
+  requiresAttention: i !== 1,
+  lastActivityAt: new Date(1000 - i).toISOString(),
+}));
+test("sidebar renders, settles one agent, skips running, snoozes, searches and restores", async () => {
+  let db = {},
+    update,
+    opened,
+    Component,
+    root;
+  const spaces = [
+    {
+      ref: { key: "w", hostId: "local" },
+      hostId: "local",
+      labels: ["产品"],
+      title: "Alpha",
+      pinnedAt: "2026-11-01",
+      projectDisplayName: "Demo",
+    },
+    {
+      ref: { key: "empty", hostId: "other" },
+      hostId: "other",
+      labels: ["开发"],
+      title: "Beta",
+      projectDisplayName: "Study",
+      pinnedAt: "2026-12-01",
+    },
+    {
+      ref: { key: "other" },
+      title: "Gamma",
+      projectDisplayName: "Other",
+      pinnedAt: null,
+    },
+  ];
+  const stubs = {
+    "react-native": {
+      Pressable: "Button",
+      View: "View",
+      Text: "Text",
+      TextInput: "Input",
+    },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "Scroll" },
+    "@getpaseo/plugin/client": {
+      defineTranslations: (x) => ({ ...x, message: (k) => x.resources.en[k] }),
+      useTranslation: (x) => ({ t: (k) => x.resources["zh-CN"][k] }),
+      useHosts: () => [
+        { serverId: "local", label: "本机" },
+        { serverId: "other", label: "远程" },
+      ],
+      usePaseo: () => ({
+        workspaces: {
+          ref: (r) => {
+            const w = spaces.find((w) => w.ref.key === r.key);
+            return {
+              refresh: async () => w,
+              setTitle: async (title) => {
+                w.title = title;
+              },
+              setPinned: async (pin) => {
+                w.pinnedAt = pin ? "2026-12-01" : null;
+                update({ marks: db });
+              },
+            };
+          },
+        },
+      }),
+      useSubscription: (_c, _x, f) => {
+        update = f;
+        return { status: "live" };
+      },
+      useRpc:
+        () =>
+        async ({ id, op, until }) => {
+          db = { ...db, [id]: change(db[id] ?? {}, op, Date.now(), until) };
+          update({ marks: db });
+        },
+      useWorkspaces: (q) =>
+        q.groupBy
+          ? Object.entries(
+              Object.groupBy(spaces, (w) => {
+                const key = q.groupBy(w);
+                return Array.isArray(key) ? (key[0] ?? "other") : key;
+              }),
+            ).map(([key, ws]) => ({ key, items: ws.map((w) => w.ref) }))
+          : spaces
+              .filter(q.where)
+              .sort(q.orderBy)
+              .map((w) => w.ref),
+      useWorkspace: (ref) => spaces.find((w) => w.ref.key === ref.key),
+      useAgent: (r) => agents.find((a) => a.id === r.id),
+      useAgents: (q) => {
+        const list = agents.filter(q.where).sort(q.orderBy);
+        if (!q.groupBy) return list.map((a) => a.ref);
+        return Object.entries(Object.groupBy(list, q.groupBy)).map(
+          ([key, v]) => ({ key, items: v.map((a) => a.ref) }),
+        );
+      },
+    },
+  };
+  const js = ts.transpileModule(readFileSync("index.client.tsx", "utf8"), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  }).outputText;
+  const mod = {};
+  new Function("exports", "require", js)(
+    mod,
+    (id) =>
+      stubs[id] ??
+      (id.startsWith("./") ? req("../" + id.slice(2) + ".ts") : req(id)),
+  );
+  mod.default({
+    addSidebarView: (v) => {
+      Component = v.Component;
+    },
+    addCommandCenterItem() {
+      assert.fail("old clients have no sidebar toggle");
+    },
+    addSlashCommand() {},
+  });
+  const props = {
+    theme: { colors: {} },
+    active: { agent: agents[0].ref },
+    dismiss: () => {},
+    navigation: {
+      openWorkspace: (r) => (opened = r.key),
+      openAgent: (r) => (opened = r.id),
+    },
+  };
+  await act(async () => {
+    root = Renderer.create(req("react").createElement(Component, props));
+  });
+  try {
+    const click = async (label) =>
+      act(async () => {
+        await root.root
+          .findAllByProps({ accessibilityLabel: label })[0]
+          .props.onPress();
+      });
+    const text = (label) =>
+      root.root.findAllByType("Text").find((t) => t.props.children === label);
+    const pinned = () =>
+      root.root
+        .findAllByType("Button")
+        .map((b) => b.props.accessibilityLabel)
+        .filter((v) => v?.startsWith("打开置顶工作区"));
+    assert.deepEqual(pinned(), ["打开置顶工作区 Beta", "打开置顶工作区 Alpha"]);
+    const historical = Array.from({ length: 328 }, (_, i) => ({
+      ...agents[0],
+      id: "past" + i,
+      ref: { id: "past" + i, key: "past" + i },
+      title: "旧会话" + i,
+      status: "closed",
+      requiresAttention: false,
+    }));
+    agents.push(
+      ...historical,
+      { ...agents[0], background: true },
+      { ...agents[0], parentAgentId: "two" },
+    );
+    await act(async () => update({ marks: {} }));
+    assert.ok(text("Tide · 331"));
+    await act(async () =>
+      root.root.findAllByType("Input")[0].props.onChangeText("旧会话327"),
+    );
+    assert.ok(text("Tide · 1"));
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "已处理" }).length,
+      1,
+    );
+    agents.splice(3);
+    await act(async () =>
+      root.root.findAllByType("Input")[0].props.onChangeText(""),
+    );
+    await click("打开置顶工作区 Beta");
+    assert.equal(opened, "empty");
+    await click("编辑置顶工作区 Beta");
+    const rename = async (name) =>
+      act(async () =>
+        root.root
+          .findAllByProps({ accessibilityLabel: "工作区名称" })[0]
+          .props.onChangeText(name),
+      );
+    await rename("新名称");
+    await click("保存");
+    assert.ok(text("新名称"));
+    await click("编辑置顶工作区 新名称");
+    spaces[1].title = "并发修改";
+    await click("保存");
+    assert.ok(text("标题已变化，请取消后重新编辑"));
+    await click("取消");
+    await click("编辑置顶工作区 并发修改");
+    await rename("Beta");
+    await click("保存");
+    await click("编辑置顶工作区 Beta");
+    await click("取消置顶");
+    assert.equal(pinned().length, 1);
+    await act(async () => text("撤销").parent.props.onPress());
+    assert.equal(pinned().length, 2);
+    assert.deepEqual(db, {});
+    const view = async (label) =>
+      act(async () => text(label).parent.props.onPress());
+    await click("筛选会话");
+    await click("筛选 远程");
+    assert.ok(text("Tide · 0"));
+    assert.deepEqual(pinned(), ["打开置顶工作区 Beta"]);
+    await click("筛选 本机");
+    assert.ok(text("Tide · 3"));
+    await view("标签");
+    await click("筛选 产品");
+    assert.deepEqual(pinned(), ["打开置顶工作区 Alpha"]);
+    await view("重置");
+    await view("收起");
+    assert.equal(pinned().length, 2);
+    await view("已处理");
+    assert.ok(text("暂无处理记录。点会话右侧的 ✓ 后会显示在这里。"));
+    await view("状态");
+    await click("已处理");
+    assert.equal(pinned().length, 2);
+    assert.equal(opened, "three");
+    assert.ok(db.one.settled);
+    await view("已处理");
+    assert.equal(pinned().length, 0);
+    assert.ok(text("当前已处理"));
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "移回收件箱" }).length,
+      1,
+    );
+    await view("状态");
+    await click("稍后或置顶");
+    await act(async () => text("无限期").parent.props.onPress());
+    assert.equal(db.three.until, 0);
+    await act(async () =>
+      root.root.findAllByType("Input")[0].props.onChangeText("one"),
+    );
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "移回收件箱" }).length,
+      1,
+    );
+    await click("移回收件箱");
+    assert.ok(db.one.woke);
+    await view("已处理");
+    assert.ok(text("重新活跃"));
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "移回收件箱" }).length,
+      0,
+    );
+    await act(async () => text("项目").parent.props.onPress());
+    assert.ok(text("Demo"));
+    assert.equal(pinned().length, 0);
+    await act(async () =>
+      root.root.findAllByType("Input")[0].props.onChangeText("beta"),
+    );
+    assert.deepEqual(pinned(), ["打开置顶工作区 Beta"]);
+    assert.ok(!text("没有匹配的会话"));
+    spaces[1].pinnedAt = null;
+    await act(async () =>
+      root.root.findAllByType("Input")[0].props.onChangeText(""),
+    );
+    assert.deepEqual(pinned(), ["打开置顶工作区 Alpha"]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+test("new clients retain the Tide command", async () => {
+  const js = ts.transpileModule(readFileSync("index.client.tsx", "utf8"), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  }).outputText;
+  const mod = {};
+  new Function("exports", "require", js)(mod, (id) =>
+    id === "react-native" || id.startsWith("@getpaseo/plugin/client")
+      ? {
+          defineTranslations: (x) => ({
+            ...x,
+            message: (k) => x.resources.en[k],
+          }),
+        }
+      : id.startsWith("./")
+        ? req("../" + id.slice(2) + ".ts")
+        : req(id),
+  );
+  let command, selected;
+  mod.default({
+    sidebarView: {
+      toggle: async (id) => {
+        selected = id;
+      },
+    },
+    addSidebarView() {},
+    addSlashCommand() {},
+    addCommandCenterItem(item) {
+      command = item;
+    },
+  });
+  await command.onSelect();
+  assert.equal(selected, "tide");
+});

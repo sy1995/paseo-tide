@@ -1,0 +1,48 @@
+{
+  "id": "paseo-tide",
+  "name": "Tide",
+  "description": "Manage conversations across hosts with pins, snooze and project filters.",
+  "media": [
+    "assets/tide.png"
+  ],
+  "translations": {
+    "zh-CN": {
+      "name": "Tide · 会话潮汐",
+      "description": "跨主机管理会话，支持置顶、稍后提醒与项目筛选。",
+      "media": [
+        "assets/tide-zh.png"
+      ]
+    },
+    "ja": {
+      "name": "Tide",
+      "description": "ホストをまたいで会話を整理。ピン留め、スヌーズ、プロジェクト絞り込みに対応。"
+    },
+    "ko": {
+      "name": "Tide",
+      "description": "여러 호스트에서 대화를 고정하고 나중에 보거나 프로젝트별로 필터링하세요."
+    },
+    "es": {
+      "name": "Tide",
+      "description": "Organiza chats entre equipos con fijación, recordatorios y filtros por proyecto."
+    },
+    "fr": {
+      "name": "Tide",
+      "description": "Gérez les conversations de vos hôtes avec des épingles, des rappels et des filtres par projet."
+    },
+    "pt-BR": {
+      "name": "Tide",
+      "description": "Organize conversas entre hosts com fixação, adiamento e filtros por projeto."
+    },
+    "ru": {
+      "name": "Tide",
+      "description": "Управляйте чатами на разных хостах с закреплением, напоминаниями и фильтрами проектов."
+    },
+    "ar": {
+      "name": "Tide",
+      "description": "نظّم المحادثات عبر الأجهزة مع التثبيت والتأجيل والتصفية حسب المشروع."
+    }
+  },
+  "requirements": {
+    "paseo": ">=0.22.4"
+  }
+}
