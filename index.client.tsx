@@ -60,10 +60,12 @@ function NativePin({
   item,
   p,
   onUnpin,
+  renderChat,
 }: {
   item: WorkspaceRef;
   p: Props;
-  onUnpin: (item: WorkspaceRef) => void;
+  onUnpin: (item: WorkspaceRef) => Promise<void>;
+  renderChat?: (editor: { name: string; begin: () => void }) => React.ReactNode;
 }) {
   const paseo = usePaseo();
   const { t } = useTranslation(msgs);
@@ -88,8 +90,7 @@ function NativePin({
     try {
       const handle = paseo.workspaces.ref(item);
       if (unpin) {
-        await handle.setPinned(false);
-        onUnpin(item);
+        await onUnpin(item);
       } else {
         const current = await handle.refresh();
         if (
@@ -173,6 +174,7 @@ function NativePin({
         </View>
       </View>
     );
+  if (renderChat) return <>{renderChat({ name, begin })}</>;
   const detail = [w.projectDisplayName, w.indicatorLabel]
     .filter((v) => v && v !== name)
     .join(" · ");
@@ -288,8 +290,39 @@ function Tide(p: Props) {
   const matches = (key: string) => !filters || selectedWorkspaces.has(key);
   const history = view === "已处理";
   const q = query.trim().toLowerCase();
-  // Paseo pins workspaces, including those without any visible agent.
-  const pins = useWorkspaces({
+  // Use all top-level chats BEFORE filtering. Never promote a search result
+  // to the sole chat in a shared workspace. Ref keys include host identity.
+  const members = useAgents({
+    where: (a) => !a.background && !a.parentAgentId,
+    groupBy: (a) => a.workspace.key,
+  });
+  const sole = new Map<string, AgentRef>();
+  for (const group of members)
+    if (group.items.length === 1) sole.set(group.key, group.items[0]);
+  const native = useWorkspaces({
+    where: (w) => !!w.pinnedAt && !w.archivingAt,
+    orderBy: (a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""),
+  });
+
+  const single = new Map<string, WorkspaceRef>();
+  const workspaces = useWorkspaces({ where: (w) => !w.archivingAt });
+  for (const w of workspaces) {
+    const chat = sole.get(w.key);
+    if (chat) single.set(chat.key, w);
+  }
+  const inherited = new Map<string, WorkspaceRef>();
+  const inheritedMarks = new Map<string, Mark>();
+  for (const w of native) {
+    const chat = sole.get(w.key);
+    if (chat) {
+      inherited.set(chat.key, w);
+      inheritedMarks.set(chat.key, { ...db[markKey(chat)], pin: true });
+    }
+  }
+  function markFor(r: AgentRef): Mark {
+    return inheritedMarks.get(r.key) ?? db[markKey(r)] ?? {};
+  }
+  const matchingPins = useWorkspaces({
     where: (w) =>
       !history &&
       matches(w.ref.key) &&
@@ -301,7 +334,10 @@ function Tide(p: Props) {
         .includes(q),
     orderBy: (a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""),
   });
-  const pinsClosed = !q && !!fold.nativePins;
+  const aliasMatches = new Set(matchingPins.map((w) => w.key));
+  const shortcuts = new Set(
+    matchingPins.filter((w) => !sole.has(w.key)).map((w) => w.key),
+  );
   const groups = useAgents({
     where: (a) =>
       matches(a.workspace.key) &&
@@ -310,20 +346,24 @@ function Tide(p: Props) {
       // A closed runtime still has a resumable, unarchived conversation.
       (!history ||
         !!(db[markKey(a)]?.settled || db[markKey(a)]?.lastSettled)) &&
-      [a.title, a.provider, projects.get(a.workspace.key), a.cwd]
-        .join(" ")
-        .toLowerCase()
-        .includes(q),
+      ((inherited.has(a.ref.key) && aliasMatches.has(a.workspace.key)) ||
+        [a.title, a.provider, projects.get(a.workspace.key), a.cwd]
+          .join(" ")
+          .toLowerCase()
+          .includes(q)),
     groupBy: (a) => {
-      const name = shelf(a, db[markKey(a)] ?? {}, now);
+      const mark = markFor(a.ref);
+      const name = shelf(a, mark, now);
       if (history) return name === "已处理" ? name : "重新活跃";
+      // Keep an accessible pin for settled chats without waking them.
+      if (mark.pin && (name === "置顶" || name === "已处理")) return "置顶";
       return view === "项目" && name !== "稍后" && name !== "已处理"
         ? "p/" + (projects.get(a.workspace.key) || t("ungrouped"))
         : name;
     },
     orderBy: (a, b) => {
-      const x = db[markKey(a)] ?? {},
-        y = db[markKey(b)] ?? {};
+      const x = markFor(a.ref),
+        y = markFor(b.ref);
       if (history)
         return (
           (y.settled || y.lastSettled || 0) - (x.settled || x.lastSettled || 0)
@@ -352,20 +392,33 @@ function Tide(p: Props) {
     k === "重新活跃"
       ? shelves.length
       : k.startsWith("p/")
-        ? 0
+        ? 2
         : shelves.indexOf(k as Shelf);
-  const sorted = [...groups].sort((a, b) => rank(a.key) - rank(b.key));
+  const sorted: { key: string; items: readonly AgentRef[] }[] = [...groups];
+  // Preserve Paseo's pin order across both workspace shortcuts and single chats.
+  const pinned = groups.find((g) => g.key === "置顶")?.items ?? [];
+  const pinnedKeys = new Set(pinned.map((r) => r.key));
+  const pinRows: ({ workspace: WorkspaceRef } | { chat: AgentRef })[] = [];
+  for (const w of native) {
+    const chat = sole.get(w.key);
+    if (chat && pinnedKeys.has(chat.key)) pinRows.push({ chat });
+    else if (shortcuts.has(w.key)) pinRows.push({ workspace: w });
+  }
+  for (const chat of pinned)
+    if (!inherited.has(chat.key)) pinRows.push({ chat });
+  if (shortcuts.size && !pinned.length) sorted.push({ key: "置顶", items: [] });
+  sorted.sort((a, b) => rank(a.key) - rank(b.key));
   const queue = new Set(
     useAgents({
-      where: (a) =>
-        ["待决定", "待查看"].includes(shelf(a, db[markKey(a)] ?? {}, now)) ||
-        !!(
-          db[markKey(a)]?.pin &&
-          (a.requiresAttention ||
-            db[markKey(a)]?.ready ||
-            db[markKey(a)]?.woke) &&
-          shelf(a, db[markKey(a)] ?? {}, now) === "置顶"
-        ),
+      where: (a) => {
+        const m = markFor(a.ref),
+          k = shelf(a, m, now);
+        return (
+          k === "待决定" ||
+          k === "待查看" ||
+          (k === "置顶" && !!(a.requiresAttention || m.ready || m.woke))
+        );
+      },
     }).map((a) => a.key),
   );
   const visible = sorted.flatMap((g) =>
@@ -376,6 +429,15 @@ function Tide(p: Props) {
   function open(r: AgentRef) {
     p.navigation.openAgent(r);
     p.dismiss();
+  }
+  async function clearNative(item: WorkspaceRef) {
+    const chat = sole.get(item.key);
+    // Clear any duplicate legacy flag first. If RPC fails the native pin stays visible.
+    if (chat && db[markKey(chat)]?.pin)
+      await send({ id: markKey(chat), op: "unpin" });
+    await paseo.workspaces.ref(item).setPinned(false);
+    unpin(item);
+    show("");
   }
   async function act(
     r: AgentRef,
@@ -392,7 +454,13 @@ function Tide(p: Props) {
             ? raw
             : deadline(raw ?? "", Date.now())
           : undefined;
-      await send({ id: markKey(r), op, until });
+      const workspace = single.get(r.key);
+      if (op === "unpin" && inherited.has(r.key)) {
+        await clearNative(inherited.get(r.key)!);
+      } else if (op === "pin" && workspace) {
+        await paseo.workspaces.ref(workspace).setPinned(true);
+        if (removed?.key === workspace.key) unpin(null);
+      } else await send({ id: markKey(r), op, until });
       show("");
       enter("");
       tick(Date.now());
@@ -657,51 +725,7 @@ function Tide(p: Props) {
         </View>
       ) : null}
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
-        {pins.length ? (
-          <View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: !pinsClosed }}
-              onPress={() => setFold({ ...fold, nativePins: !pinsClosed })}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 7,
-                minHeight: 38,
-              }}
-            >
-              <Icon
-                name={pinsClosed ? "ChevronRight" : "ChevronDown"}
-                size={14}
-                color={c.foregroundMuted}
-              />
-              <Text
-                style={{
-                  flex: 1,
-                  fontWeight: "600",
-                  fontSize: 13,
-                  color: c.foreground,
-                }}
-              >
-                {t("pinnedSpaces")}
-              </Text>
-              <Text
-                style={{
-                  color: c.foregroundMuted,
-                  paddingRight: 10,
-                  fontSize: 12,
-                }}
-              >
-                {pins.length}
-              </Text>
-            </Pressable>
-            {!pinsClosed &&
-              pins.map((item) => (
-                <NativePin key={item.key} item={item} p={p} onUnpin={unpin} />
-              ))}
-          </View>
-        ) : null}
-        {!groups.length && !pins.length ? (
+        {!sorted.length ? (
           <Text style={{ color: c.foregroundMuted, padding: 14 }}>
             {q || filters
               ? t("noResults")
@@ -713,6 +737,8 @@ function Tide(p: Props) {
         {sorted.map((g) => {
           const foldKey = history ? "history/" + g.key : g.key;
           const closed = !q && fold[foldKey];
+          const rows =
+            g.key === "置顶" ? pinRows : g.items.map((chat) => ({ chat }));
           return (
             <View key={g.key}>
               <Pressable
@@ -754,88 +780,120 @@ function Tide(p: Props) {
                     fontSize: 12,
                   }}
                 >
-                  {g.items.length}
+                  {rows.length}
                 </Text>
               </Pressable>
               {!closed &&
-                g.items.map((r) => (
-                  <Row
-                    key={r.key}
-                    r={r}
-                    mark={db[markKey(r)] ?? {}}
-                    now={now}
-                    p={p}
-                    projects={projects}
-                    open={() => open(r)}
-                    toggle={() => {
-                      show(menu === r.key ? "" : r.key);
-                      enter("");
-                    }}
-                    disabled={busy || sync.status !== "live"}
-                    act={(op) => act(r, op)}
-                  >
-                    {menu === r.key ? (
-                      <View
-                        style={{
-                          padding: 4,
-                          backgroundColor: c.surface1,
-                          borderRadius: 10,
-                        }}
-                      >
+                rows.map((entry) => {
+                  if ("workspace" in entry)
+                    return (
+                      <NativePin
+                        key={"workspace/" + entry.workspace.key}
+                        item={entry.workspace}
+                        p={p}
+                        onUnpin={clearNative}
+                      />
+                    );
+                  const r = entry.chat;
+                  const mark = markFor(r);
+                  const nativeWorkspace = inherited.get(r.key);
+                  const chat = (editor?: {
+                    name: string;
+                    begin: () => void;
+                  }) => (
+                    <Row
+                      editor={editor}
+                      key={r.key}
+                      r={r}
+                      mark={mark}
+                      now={now}
+                      p={p}
+                      projects={projects}
+                      open={() => open(r)}
+                      toggle={() => {
+                        show(menu === r.key ? "" : r.key);
+                        enter("");
+                      }}
+                      disabled={busy || sync.status !== "live"}
+                      act={(op) => act(r, op)}
+                    >
+                      {menu === r.key ? (
                         <View
-                          style={{ flexDirection: "row", flexWrap: "wrap" }}
-                        >
-                          {options.map(([raw, label]) =>
-                            chip(t(label), () => act(r, "later", raw)),
-                          )}
-                          {chip(
-                            db[markKey(r)]?.pin ? t("unpin") : t("pin"),
-                            () => act(r, db[markKey(r)]?.pin ? "unpin" : "pin"),
-                            true,
-                          )}
-                        </View>
-                        <View
-                          style={{ flexDirection: "row", alignItems: "center" }}
-                        >
-                          <TextInput
-                            style={{
-                              flex: 1,
-                              padding: 8,
-                              color: c.foreground,
-                              backgroundColor: c.surface2,
-                              borderRadius: 6,
-                            }}
-                            placeholderTextColor={c.foregroundMuted}
-                            placeholder="45m / 2h / 3d"
-                            value={custom}
-                            onChangeText={enter}
-                            onSubmitEditing={() => act(r, "later", custom)}
-                          />
-                          {chip(
-                            t("later"),
-                            () => act(r, "later", custom),
-                            true,
-                          )}
-                        </View>
-                        <WakePicker
-                          colors={c}
-                          now={now}
-                          until={db[markKey(r)]?.until}
-                          locale={dateLocale(locale)}
-                          labels={{
-                            pick: t("dateTime"),
-                            save: t("later"),
-                            invalid: t("invalidDate"),
-                            hour: t("hourField"),
-                            minute: t("minuteField"),
+                          style={{
+                            padding: 4,
+                            backgroundColor: c.surface1,
+                            borderRadius: 10,
                           }}
-                          disabled={busy || sync.status !== "live"}
-                          onSave={(value) => act(r, "later", value)}
-                        />
-                      </View>
-                    ) : null}
-                  </Row>
-                ))}
+                        >
+                          <View
+                            style={{ flexDirection: "row", flexWrap: "wrap" }}
+                          >
+                            {options.map(([raw, label]) =>
+                              chip(t(label), () => act(r, "later", raw)),
+                            )}
+                            {chip(
+                              mark.pin ? t("unpin") : t("pin"),
+                              () => act(r, mark.pin ? "unpin" : "pin"),
+                              true,
+                            )}
+                          </View>
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                            }}
+                          >
+                            <TextInput
+                              style={{
+                                flex: 1,
+                                padding: 8,
+                                color: c.foreground,
+                                backgroundColor: c.surface2,
+                                borderRadius: 6,
+                              }}
+                              placeholderTextColor={c.foregroundMuted}
+                              placeholder="45m / 2h / 3d"
+                              value={custom}
+                              onChangeText={enter}
+                              onSubmitEditing={() => act(r, "later", custom)}
+                            />
+                            {chip(
+                              t("later"),
+                              () => act(r, "later", custom),
+                              true,
+                            )}
+                          </View>
+                          <WakePicker
+                            colors={c}
+                            now={now}
+                            until={db[markKey(r)]?.until}
+                            locale={dateLocale(locale)}
+                            labels={{
+                              pick: t("dateTime"),
+                              save: t("later"),
+                              invalid: t("invalidDate"),
+                              hour: t("hourField"),
+                              minute: t("minuteField"),
+                            }}
+                            disabled={busy || sync.status !== "live"}
+                            onSave={(value) => act(r, "later", value)}
+                          />
+                        </View>
+                      ) : null}
+                    </Row>
+                  );
+                  return nativeWorkspace && !history ? (
+                    <NativePin
+                      key={r.key}
+                      item={nativeWorkspace}
+                      p={p}
+                      onUnpin={clearNative}
+                      renderChat={chat}
+                    />
+                  ) : (
+                    chat()
+                  );
+                })}
             </View>
           );
         })}
@@ -845,6 +903,7 @@ function Tide(p: Props) {
 }
 
 function Row({
+  editor,
   r,
   mark,
   now,
@@ -856,6 +915,7 @@ function Row({
   disabled,
   children,
 }: {
+  editor?: { name: string; begin: () => void };
   r: AgentRef;
   mark: Mark;
   now: number;
@@ -930,7 +990,9 @@ function Row({
               numberOfLines={1}
               style={{ flexShrink: 1, fontSize: 11, color: c.foregroundMuted }}
             >
-              {projects.get(a.workspace.key) ?? a.provider}
+              {editor && editor.name !== a.title
+                ? editor.name
+                : (projects.get(a.workspace.key) ?? a.provider)}
             </Text>
             {k !== "稍后" ? (
               <Text style={{ color, fontSize: 11 }}>{label}</Text>
@@ -964,6 +1026,16 @@ function Row({
             </View>
           </View>
         </Pressable>
+        {editor ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("edit") + " " + editor.name}
+            onPress={editor.begin}
+            style={{ padding: 8 }}
+          >
+            <Icon name="Pencil" size={15} color={c.foregroundMuted} />
+          </Pressable>
+        ) : null}
         <Pressable
           disabled={disabled}
           accessibilityLabel={t("menu")}

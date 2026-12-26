@@ -22,7 +22,8 @@ In Settings → Sidebar → Sidebar view, choose **Tide**. On clients with the s
 - **Project** groups chats by project name. Select the filter icon beside search to narrow both lists and workspace pins. Select multiple values within a category, then combine categories. Filters and collapsed sections reset when the sidebar unmounts.
 - **Settled** keeps the last settlement per chat, including reopened conversations. ✓ moves the current chat to Settled and can open the next visible chat that needs you. Use the return arrow to bring it back.
 - **Clock** pins a conversation or snoozes it. Choose a preset, enter a duration or open **Date & time**. Tap the month heading to jump to a different year and month, then choose a day and local time. Snoozed rows show time to wake, a short weekday within the week, or a local date for later reminders. Reopen the picker to see or edit the exact time. Tomorrow and Monday use 09:00 on your device. New turns, completions or approvals on the plugin host can wake a snoozed chat early. No system notifications.
-- **Pencil** edits a native pinned workspace. Unpinning can be undone. A concurrent name change prompts you to reopen the editor.
+- **Pinned** combines Paseo and Tide pins. A workspace with one top-level chat shares its native pin with that chat. Pinning or unpinning it in Tide updates Paseo. If the workspace has no chats or several, its pin opens the workspace and each chat can be pinned separately. Search and filters never change this decision.
+- The **pencil** edits a pinned workspace name. A native unpin can be undone. Settled pins remain accessible with their status, snoozed chats return to Pinned when they wake, and permission requests stay visible.
 
 Commands include `/tide settle`, `/tide wake`, `/tide 45m`, `/tide 3h`, `/tide 2d`, `/tide tomorrow`, `/tide monday` and `/tide forever`. Slash commands do not navigate to another conversation.
 

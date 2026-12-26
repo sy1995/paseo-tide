@@ -182,6 +182,90 @@ test("sidebar renders, settles one agent, skips running, snoozes, searches and r
         .map((b) => b.props.accessibilityLabel)
         .filter((v) => v?.startsWith("打开置顶工作区"));
     assert.deepEqual(pinned(), ["打开置顶工作区 Beta", "打开置顶工作区 Alpha"]);
+    const searchFor = async (query) =>
+      act(async () =>
+        root.root.findAllByType("Input")[0].props.onChangeText(query),
+      );
+    const pressChip = async (label) =>
+      act(async () => text(label).parent.props.onPress());
+    const refresh = async () => act(async () => update({ marks: { ...db } }));
+    // Pinning an existing single chat uses the native workspace on either host.
+    const solo = {
+      ...agents[0],
+      id: "solo",
+      ref: { id: "solo", key: "other/solo", hostId: "other" },
+      workspace: spaces[1].ref,
+      title: "Conversation",
+    };
+    agents.push(
+      solo,
+      { ...solo, background: true },
+      { ...solo, parentAgentId: "solo" },
+    );
+    await refresh();
+    await searchFor("Beta");
+    assert.ok(text("Tide · 1"));
+    assert.deepEqual(pinned(), []);
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "编辑置顶工作区 Beta" })
+        .length,
+      1,
+    );
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "稍后或置顶" }).length,
+      1,
+    );
+    assert.deepEqual(db, {});
+    await searchFor("Conversation");
+    await click("稍后或置顶");
+    await pressChip("取消置顶");
+    assert.equal(spaces[1].pinnedAt, null);
+    assert.deepEqual(db, {});
+    await pressChip("撤销");
+    assert.ok(spaces[1].pinnedAt);
+    spaces[1].pinnedAt = null;
+    await refresh();
+    await click("稍后或置顶");
+    await pressChip("置顶");
+    assert.ok(spaces[1].pinnedAt);
+    assert.deepEqual(db, {});
+    db = { solo: { pin: true, settled: 12345 } };
+    await refresh();
+    assert.ok(text("置顶"));
+    assert.equal(
+      root.root.findAllByProps({ accessibilityLabel: "移回收件箱" }).length,
+      1,
+    );
+    await click("编辑置顶工作区 Beta");
+    await click("取消置顶");
+    assert.deepEqual(db.solo, { settled: 12345 });
+    assert.equal(spaces[1].pinnedAt, null);
+    await pressChip("撤销");
+    db = { solo: { until: 0 } };
+    await refresh();
+    assert.ok(text("稍后"));
+    assert.ok(text("无限期"));
+    assert.ok(!text("置顶"));
+    db = {};
+    agents.push({
+      ...solo,
+      id: "solo2",
+      ref: { id: "solo2", key: "other/solo2" },
+      title: "Hidden sibling",
+    });
+    await refresh();
+    await click("稍后或置顶");
+    await pressChip("置顶");
+    assert.ok(db.solo.pin);
+    assert.equal(db.solo2, undefined);
+    await click("稍后或置顶");
+    await pressChip("取消置顶");
+    assert.ok(spaces[1].pinnedAt);
+    assert.equal(db.solo.pin, undefined);
+    db = {};
+    agents.splice(3);
+    await searchFor("");
+    await refresh();
     const historical = Array.from({ length: 328 }, (_, i) => ({
       ...agents[0],
       id: "past" + i,
