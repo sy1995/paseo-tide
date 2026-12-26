@@ -4,7 +4,7 @@ Tide adds a conversation sidebar to Paseo. Each top-level chat can be settled, p
 
 Choose **Tide** in Settings → Sidebar → Sidebar view. Use the clock for reminders and ✓ to settle a chat without archiving it. Settled keeps a history of reopened chats. The pencil edits a native workspace title. The interface follows Paseo’s language in English, Simplified Chinese, Japanese, Korean, Spanish, French, Brazilian Portuguese, Russian and Arabic.
 
-Requires Paseo 0.22.4 or later. Tide reads connected hosts’ workspace and conversation metadata and stores IDs, flags and timestamps on the plugin host. Reminders are visible in the sidebar. Turn events come from the host running Tide.
+Requires Paseo 0.16.0 or later. Tide reads connected hosts’ workspace and conversation metadata and stores IDs, flags and timestamps on the plugin host. Reminders are visible in the sidebar. Turn events come from the host running Tide.
 
 ## Optional automatic titles
 

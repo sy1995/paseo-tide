@@ -1,6 +1,6 @@
 {
   "name": "paseo-tide",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A multilingual conversation sidebar for Paseo with snooze, pins and host filters.",
   "scripts": {
     "test": "node --test test/*.mjs",

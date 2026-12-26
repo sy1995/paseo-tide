@@ -139,7 +139,7 @@ test("new auto title, deduplication, locking, stale results and manual overrides
   await h.run();
   assert.equal(h.w.title, "手动标题");
   const m = fixture();
-  m.peers.push({ agent: { id: "b" } });
+  m.peers.push({ agent: { id: "b", workspaceId: "w" } });
   await m.run();
   assert.equal(m.w.title, "导航设计评审");
   const x = fixture();
@@ -167,5 +167,26 @@ test("rechecking after inference protects concurrent edits, cancellation and a q
     );
     await svc.after(f.event(), f.api);
     assert.equal(f.calls.length, 0);
+  }
+});
+test("legacy unfiltered agent pages cannot rename shared workspaces", async () => {
+  for (const shared of [false, true]) {
+    const f = fixture();
+    const pages = [];
+    f.api.agents.list = async ({ filter, page }) => {
+      assert.deepEqual(filter, { includeArchived: false });
+      pages.push(page.cursor);
+      return page.cursor
+        ? {
+            entries: [
+              { agent: { id: "b", workspaceId: shared ? "w" : "other" } },
+            ],
+            pageInfo: { hasMore: false },
+          }
+        : { entries: f.peers, pageInfo: { hasMore: true, nextCursor: "p2" } };
+    };
+    await f.run();
+    assert.deepEqual(pages, [undefined, "p2"]);
+    assert.equal(f.w.title, shared ? "导航设计评审" : f.a.title);
   }
 });

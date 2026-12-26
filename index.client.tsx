@@ -28,6 +28,8 @@ import {
   type Shelf,
 } from "./shared/model";
 
+import { WakePicker } from "./client/WakePicker";
+import { dateLocale, wakeLabel } from "./shared/schedule";
 import { resources } from "./shared/strings";
 const msgs = defineTranslations({ resources });
 type Key = keyof typeof resources.en;
@@ -54,19 +56,6 @@ const options: [string, Key][] = [
   ["monday", "monday"],
   ["forever", "forever"],
 ];
-function time(t: number) {
-  const d = new Date(t);
-  return t
-    ? d.getMonth() +
-        1 +
-        "/" +
-        d.getDate() +
-        " " +
-        String(d.getHours()).padStart(2, "0") +
-        ":" +
-        String(d.getMinutes()).padStart(2, "0")
-    : "";
-}
 function NativePin({
   item,
   p,
@@ -240,7 +229,7 @@ function NativePin({
 }
 function Tide(p: Props) {
   const paseo = usePaseo();
-  const { t } = useTranslation(msgs);
+  const { t, locale } = useTranslation(msgs);
   const [removed, unpin] = useState<WorkspaceRef | null>(null);
   const c = p.theme.colors,
     accent = c.accent ?? c.statusSuccess;
@@ -391,14 +380,18 @@ function Tide(p: Props) {
   async function act(
     r: AgentRef,
     op: "settle" | "wake" | "later" | "pin" | "unpin",
-    raw?: string,
+    raw?: string | number,
   ) {
     if (busy || sync.status !== "live") return;
     setBusy(true);
     warn("");
     try {
       const until =
-        op === "later" ? deadline(raw ?? "", Date.now()) : undefined;
+        op === "later"
+          ? typeof raw === "number"
+            ? raw
+            : deadline(raw ?? "", Date.now())
+          : undefined;
       await send({ id: markKey(r), op, until });
       show("");
       enter("");
@@ -412,7 +405,15 @@ function Tide(p: Props) {
         if (next) p.navigation.openAgent(next);
       }
     } catch (e) {
-      warn(op === "later" ? t("duration") : t("error"));
+      warn(
+        op !== "later"
+          ? t("error")
+          : typeof raw === "string"
+            ? t("duration")
+            : raw && raw <= Date.now()
+              ? t("invalidDate")
+              : t("error"),
+      );
     } finally {
       setBusy(false);
     }
@@ -816,6 +817,21 @@ function Tide(p: Props) {
                             true,
                           )}
                         </View>
+                        <WakePicker
+                          colors={c}
+                          now={now}
+                          until={db[markKey(r)]?.until}
+                          locale={dateLocale(locale)}
+                          labels={{
+                            pick: t("dateTime"),
+                            save: t("later"),
+                            invalid: t("invalidDate"),
+                            hour: t("hourField"),
+                            minute: t("minuteField"),
+                          }}
+                          disabled={busy || sync.status !== "live"}
+                          onSave={(value) => act(r, "later", value)}
+                        />
                       </View>
                     ) : null}
                   </Row>
@@ -851,7 +867,7 @@ function Row({
   disabled: boolean;
   children: React.ReactNode;
 }) {
-  const { t } = useTranslation(msgs);
+  const { t, locale } = useTranslation(msgs);
   const a = useAgent(r);
   if (!a) return null;
   const c = p.theme.colors,
@@ -861,7 +877,7 @@ function Row({
   const approval = a.requiresAttention && a.attentionReason === "permission";
   const label =
     k === "稍后"
-      ? time(mark.until!) || t("forever")
+      ? wakeLabel(mark.until!, now, dateLocale(locale)) || t("forever")
       : k === "已处理"
         ? t("settled")
         : approval
@@ -916,18 +932,36 @@ function Row({
             >
               {projects.get(a.workspace.key) ?? a.provider}
             </Text>
-            <Text style={{ color, fontSize: 11 }}>{label}</Text>
-            <Text
-              numberOfLines={1}
+            {k !== "稍后" ? (
+              <Text style={{ color, fontSize: 11 }}>{label}</Text>
+            ) : null}
+            <View
               style={{
                 marginLeft: "auto",
-                color: c.foregroundMuted,
-                fontSize: 11,
-                fontVariant: ["tabular-nums"],
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
               }}
             >
-              {age(a.lastActivityAt, now, t("now"))}
-            </Text>
+              {k === "稍后" ? (
+                <Icon name="AlarmClock" color={c.accent} size={12} />
+              ) : null}
+              <Text
+                accessibilityLabel={
+                  k === "稍后" && mark.until
+                    ? new Date(mark.until).toLocaleString(dateLocale(locale))
+                    : undefined
+                }
+                numberOfLines={1}
+                style={{
+                  color: k === "稍后" ? c.accent : c.foregroundMuted,
+                  fontSize: 11,
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {k === "稍后" ? label : age(a.lastActivityAt, now, t("now"))}
+              </Text>
+            </View>
           </View>
         </Pressable>
         <Pressable

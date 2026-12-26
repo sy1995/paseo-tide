@@ -7,6 +7,22 @@ import Renderer, { act } from "react-test-renderer";
 import { change } from "../shared/model.ts";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const req = createRequire(import.meta.url);
+function loadPicker(stubs) {
+  const js = ts.transpileModule(readFileSync("client/WakePicker.tsx", "utf8"), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  }).outputText;
+  const mod = {};
+  new Function("exports", "require", js)(
+    mod,
+    (id) =>
+      stubs[id] ?? (id.startsWith("../shared/") ? req(id + ".ts") : req(id)),
+  );
+  return mod;
+}
 const agents = ["one", "two", "three"].map((id, i) => ({
   id,
   title: id,
@@ -57,7 +73,10 @@ test("sidebar renders, settles one agent, skips running, snoozes, searches and r
     "@getpaseo/plugin/client/ui": { Icon: "Icon", ScrollView: "Scroll" },
     "@getpaseo/plugin/client": {
       defineTranslations: (x) => ({ ...x, message: (k) => x.resources.en[k] }),
-      useTranslation: (x) => ({ t: (k) => x.resources["zh-CN"][k] }),
+      useTranslation: (x) => ({
+        locale: "zh-CN",
+        t: (k) => x.resources["zh-CN"][k],
+      }),
       useHosts: () => [
         { serverId: "local", label: "本机" },
         { serverId: "other", label: "远程" },
@@ -112,6 +131,7 @@ test("sidebar renders, settles one agent, skips running, snoozes, searches and r
       },
     },
   };
+  stubs["./client/WakePicker"] = loadPicker(stubs);
   const js = ts.transpileModule(readFileSync("index.client.tsx", "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -245,6 +265,43 @@ test("sidebar renders, settles one agent, skips running, snoozes, searches and r
     );
     await view("状态");
     await click("稍后或置顶");
+    await click("选择日期和时间");
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const year = tomorrow.getFullYear() + 1;
+    await click(
+      tomorrow.toLocaleDateString("zh-CN", { month: "long", year: "numeric" }),
+    );
+    await click("› " + year);
+    await click("3月");
+    const target = new Date(year, 2, 18, 17, 25);
+    const day = target.toLocaleDateString("zh-CN", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+    await click(day);
+    const field = (name) =>
+      root.root.findByProps({ accessibilityLabel: name }).props;
+    const input = (name, value) =>
+      act(async () => field(name).onChangeText(value));
+    await input("小时", "25");
+    assert.equal(field("稍后").disabled, true);
+    await input("小时", "17");
+    await input("分钟", "24");
+    await click("分钟 +");
+    await click("稍后");
+    assert.equal(db.three.until, target.getTime());
+    await act(async () =>
+      root.root.findAllByType("Input")[0].props.onChangeText("three"),
+    );
+    assert.ok(text(day));
+    assert.ok(!text("17:25"));
+    await click("稍后或置顶");
+    await click("选择日期和时间");
+    assert.equal(field("小时").value, "17");
+    assert.equal(field("分钟").value, "25");
+    assert.equal(field(day).accessibilityState.selected, true);
     await act(async () => text("无限期").parent.props.onPress());
     assert.equal(db.three.until, 0);
     await act(async () =>
@@ -289,7 +346,9 @@ test("new clients retain the Tide command", async () => {
   }).outputText;
   const mod = {};
   new Function("exports", "require", js)(mod, (id) =>
-    id === "react-native" || id.startsWith("@getpaseo/plugin/client")
+    id === "./client/WakePicker" ||
+    id === "react-native" ||
+    id.startsWith("@getpaseo/plugin/client")
       ? {
           defineTranslations: (x) => ({
             ...x,
@@ -315,4 +374,62 @@ test("new clients retain the Tide command", async () => {
   });
   await command.onSelect();
   assert.equal(selected, "tide");
+});
+
+test("12-hour picker handles noon and midnight without changing the day", async () => {
+  const { WakePicker } = loadPicker({
+    "react-native": {
+      Pressable: "Button",
+      Text: "Text",
+      TextInput: "Input",
+      View: "View",
+    },
+    "@getpaseo/plugin/client/ui": { Icon: "Icon" },
+  });
+  const now = Date.now();
+  const day = new Date(now);
+  day.setDate(day.getDate() + 3);
+  day.setHours(11, 15, 0, 0);
+  let root, saved;
+  await act(async () => {
+    root = Renderer.create(
+      req("react").createElement(WakePicker, {
+        colors: {},
+        now,
+        until: +day,
+        locale: "en-US",
+        labels: {
+          pick: "Date",
+          hour: "Hour",
+          minute: "Minute",
+          save: "Save",
+          invalid: "Invalid",
+        },
+        disabled: false,
+        onSave: (t) => {
+          saved = t;
+        },
+      }),
+    );
+  });
+  const press = async (label) =>
+    act(async () =>
+      root.root.findByProps({ accessibilityLabel: label }).props.onPress(),
+    );
+  try {
+    await press("Date");
+    await press("Hour +");
+    await press("Save");
+    assert.equal(saved, day.setHours(12));
+    await act(async () =>
+      root.root
+        .findAllByType("Text")
+        .find((t) => t.props.children === "PM")
+        .parent.props.onPress(),
+    );
+    await press("Save");
+    assert.equal(saved, day.setHours(0));
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

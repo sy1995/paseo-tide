@@ -86,7 +86,7 @@ export function titleService(
       current.background ||
       current.internal ||
       current.activeTurn ||
-      current.nextTurnPending ||
+      ("nextTurnPending" in current && current.nextTurnPending) ||
       current.status !== "idle" ||
       current.labels?.["paseo.parent-agent-id"] ||
       current.title !== agent.title
@@ -176,7 +176,7 @@ export function titleService(
       fresh.title !== current.title ||
       fresh.status !== "idle" ||
       fresh.archivedAt ||
-      fresh.nextTurnPending ||
+      ("nextTurnPending" in fresh && fresh.nextTurnPending) ||
       fresh.activeTurn ||
       fresh.lastUserMessageAt !== current.lastUserMessageAt
     )
@@ -184,23 +184,39 @@ export function titleService(
     signal.throwIfAborted();
     await setName(id, next, signal);
     save(id, { hash: digest(next), turn: turnId });
-    const wid = current.workspaceId;
+    const wid: string | undefined = current.workspaceId;
     if (!wid || !state.managed[wid] || signal.aborted) return;
     const ws = paseo.workspaces.ref(wid);
-    const peers = await paseo.agents.list({
-      filter: {
-        workspaceId: wid,
-        excludeSubagents: true,
-        includeArchived: false,
-      },
-      page: { limit: 2 },
-    });
-    if (
-      peers.entries.length !== 1 ||
-      peers.entries[0].agent.id !== id ||
-      peers.pageInfo.hasMore
-    )
-      return;
+    // Earlier servers don't support workspaceId or excludeSubagents filters.
+    // Check the returned rows ourselves and fail closed on an incomplete page.
+    let cursor: string | undefined;
+    let found = false;
+    const seen = new Set<string>();
+    do {
+      const filter =
+        "nextTurnPending" in fresh
+          ? { workspaceId: wid, excludeSubagents: true, includeArchived: false }
+          : { includeArchived: false };
+      const peers: Awaited<ReturnType<API["agents"]["list"]>> =
+        await paseo.agents.list({ filter, page: { limit: 100, cursor } });
+      for (const { agent: peer } of peers.entries) {
+        if (
+          peer.workspaceId !== wid ||
+          peer.background ||
+          peer.internal ||
+          peer.archivedAt ||
+          peer.labels?.["paseo.parent-agent-id"]
+        )
+          continue;
+        if (peer.id !== id) return;
+        found = true;
+      }
+      if (!peers.pageInfo.hasMore) break;
+      cursor = peers.pageInfo.nextCursor ?? undefined;
+      if (!cursor || seen.has(cursor) || signal.aborted) return;
+      seen.add(cursor);
+    } while (cursor);
+    if (!found) return;
     const w = await ws.refresh();
     if (
       !w ||

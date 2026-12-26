@@ -8,7 +8,7 @@ Triage individual conversations without archiving their workspaces. When two cha
 
 ## Install
 
-Use Paseo **0.22.4+** on both the host and client. Review the source before installing. Paseo plugins run with the daemon user's permissions.
+Use Paseo **0.16.0+** on both the host and client. Review the source before installing. Paseo plugins run with the daemon user's permissions.
 
 ```sh
 paseo plugin add git:sy1995/paseo-tide
@@ -21,7 +21,7 @@ In Settings → Sidebar → Sidebar view, choose **Tide**. On clients with the s
 - **Status** groups top-level conversations by what needs attention. Closed runtimes stay visible. Activity age appears in minutes, hours or days. Workspace pins do not inflate the count.
 - **Project** groups chats by project name. Select the filter icon beside search to narrow both lists and workspace pins. Select multiple values within a category, then combine categories. Filters and collapsed sections reset when the sidebar unmounts.
 - **Settled** keeps the last settlement per chat, including reopened conversations. ✓ moves the current chat to Settled and can open the next visible chat that needs you. Use the return arrow to bring it back.
-- **Clock** pins a conversation or snoozes it. Choose a preset or enter a duration. Tomorrow and Monday use 09:00 on your device. New turns, completions or approvals on the plugin host can wake a snoozed chat early. No system notifications.
+- **Clock** pins a conversation or snoozes it. Choose a preset, enter a duration or open **Date & time**. Tap the month heading to jump to a different year and month, then choose a day and local time. Snoozed rows show time to wake, a short weekday within the week, or a local date for later reminders. Reopen the picker to see or edit the exact time. Tomorrow and Monday use 09:00 on your device. New turns, completions or approvals on the plugin host can wake a snoozed chat early. No system notifications.
 - **Pencil** edits a native pinned workspace. Unpinning can be undone. A concurrent name change prompts you to reopen the editor.
 
 Commands include `/tide settle`, `/tide wake`, `/tide 45m`, `/tide 3h`, `/tide 2d`, `/tide tomorrow`, `/tide monday` and `/tide forever`. Slash commands do not navigate to another conversation.
