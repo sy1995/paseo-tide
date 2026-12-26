@@ -28,6 +28,16 @@ import {
   type Shelf,
 } from "./shared/model";
 
+import {
+  activity,
+  busyActivity,
+  childActivity,
+  childGroup,
+  parentOf,
+  topLevel,
+  type Children,
+} from "./shared/activity";
+import { WorkPulse, useReducedMotion } from "./client/WorkPulse";
 import { WakePicker } from "./client/WakePicker";
 import { dateLocale, wakeLabel } from "./shared/schedule";
 import { resources } from "./shared/strings";
@@ -230,6 +240,7 @@ function NativePin({
   );
 }
 function Tide(p: Props) {
+  const reduced = useReducedMotion();
   const paseo = usePaseo();
   const { t, locale } = useTranslation(msgs);
   const [removed, unpin] = useState<WorkspaceRef | null>(null);
@@ -293,12 +304,28 @@ function Tide(p: Props) {
   // Use all top-level chats BEFORE filtering. Never promote a search result
   // to the sole chat in a shared workspace. Ref keys include host identity.
   const members = useAgents({
-    where: (a) => !a.background && !a.parentAgentId,
+    where: topLevel,
     groupBy: (a) => a.workspace.key,
   });
   const sole = new Map<string, AgentRef>();
   for (const group of members)
     if (group.items.length === 1) sole.set(group.key, group.items[0]);
+  const children = childActivity(
+    useAgents({
+      where: (a) => !a.background && !!parentOf(a),
+      groupBy: childGroup,
+    }),
+  );
+  // A workspace's waiting state is only attributable to an individual chat
+  // when exactly one top-level chat owns it.
+  const waiting = new Set(
+    useWorkspaces({
+      where: (w) => String(w.indicator) === "waiting" && !w.archivingAt,
+    }).map((w) => sole.get(w.key)?.key),
+  );
+  function stateOf(a: Parameters<typeof topLevel>[0]) {
+    return activity(a, children(a.ref), waiting.has(a.ref.key));
+  }
   const native = useWorkspaces({
     where: (w) => !!w.pinnedAt && !w.archivingAt,
     orderBy: (a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""),
@@ -341,8 +368,7 @@ function Tide(p: Props) {
   const groups = useAgents({
     where: (a) =>
       matches(a.workspace.key) &&
-      !a.background &&
-      !a.parentAgentId &&
+      topLevel(a) &&
       // A closed runtime still has a resumable, unarchived conversation.
       (!history ||
         !!(db[markKey(a)]?.settled || db[markKey(a)]?.lastSettled)) &&
@@ -353,7 +379,7 @@ function Tide(p: Props) {
           .includes(q)),
     groupBy: (a) => {
       const mark = markFor(a.ref);
-      const name = shelf(a, mark, now);
+      const name = shelf(a, mark, now, stateOf(a));
       if (history) return name === "已处理" ? name : "重新活跃";
       // Keep an accessible pin for settled chats without waking them.
       if (mark.pin && (name === "置顶" || name === "已处理")) return "置顶";
@@ -368,11 +394,11 @@ function Tide(p: Props) {
         return (
           (y.settled || y.lastSettled || 0) - (x.settled || x.lastSettled || 0)
         );
-      const rank =
-        shelves.indexOf(shelf(a, x, now)) - shelves.indexOf(shelf(b, y, now));
+      const left = shelf(a, x, now, stateOf(a)),
+        right = shelf(b, y, now, stateOf(b));
+      const rank = shelves.indexOf(left) - shelves.indexOf(right);
       if (rank) return rank;
-      if (shelf(a, x, now) === "稍后")
-        return (x.until || Infinity) - (y.until || Infinity);
+      if (left === "稍后") return (x.until || Infinity) - (y.until || Infinity);
       return (
         (y.settled ||
           y.ready ||
@@ -411,12 +437,16 @@ function Tide(p: Props) {
   const queue = new Set(
     useAgents({
       where: (a) => {
+        if (!topLevel(a)) return false;
         const m = markFor(a.ref),
-          k = shelf(a, m, now);
+          state = stateOf(a),
+          k = shelf(a, m, now, state);
         return (
           k === "待决定" ||
           k === "待查看" ||
-          (k === "置顶" && !!(a.requiresAttention || m.ready || m.woke))
+          (k === "置顶" &&
+            !busyActivity(state) &&
+            !!(a.requiresAttention || m.ready || m.woke))
         );
       },
     }).map((a) => a.key),
@@ -802,6 +832,9 @@ function Tide(p: Props) {
                     begin: () => void;
                   }) => (
                     <Row
+                      reduced={reduced}
+                      descendants={children(r)}
+                      waiting={waiting.has(r.key)}
                       editor={editor}
                       key={r.key}
                       r={r}
@@ -903,6 +936,9 @@ function Tide(p: Props) {
 }
 
 function Row({
+  reduced,
+  descendants,
+  waiting,
   editor,
   r,
   mark,
@@ -915,6 +951,9 @@ function Row({
   disabled,
   children,
 }: {
+  reduced: boolean;
+  descendants?: Children;
+  waiting: boolean;
   editor?: { name: string; begin: () => void };
   r: AgentRef;
   mark: Mark;
@@ -930,33 +969,35 @@ function Row({
   const { t, locale } = useTranslation(msgs);
   const a = useAgent(r);
   if (!a) return null;
+  const state = activity(a, descendants, waiting);
   const c = p.theme.colors,
-    k = shelf(a, mark, now),
+    k = shelf(a, mark, now, state),
     active = p.active.agent?.key === r.key;
   const parked = k === "稍后" || k === "已处理";
-  const approval = a.requiresAttention && a.attentionReason === "permission";
-  const label =
-    k === "稍后"
-      ? wakeLabel(mark.until!, now, dateLocale(locale)) || t("forever")
-      : k === "已处理"
-        ? t("settled")
-        : approval
-          ? t("waiting")
-          : a.status === "error"
-            ? t("failed")
-            : a.status === "running"
-              ? t("running")
-              : mark.until !== undefined || mark.woke
-                ? t("awake")
-                : mark.ready || a.requiresAttention
-                  ? t("review")
-                  : a.provider;
+  const approval = state === "approval";
+  const moving = !parked && busyActivity(state);
+  const label = (() => {
+    if (k === "稍后")
+      return wakeLabel(mark.until!, now, dateLocale(locale)) || t("forever");
+    if (k === "已处理") return t("settled");
+    if (approval) return t("waiting");
+    if (state === "error") return t("failed");
+    if (state === "delegated") {
+      const count = descendants?.running ?? 0;
+      return t("delegated") + (count > 1 ? " · " + count : "");
+    }
+    if (state === "background" || state === "running") return t(state);
+    if (mark.until !== undefined || mark.woke) return t("awake");
+    return mark.ready || a.requiresAttention ? t("review") : a.provider;
+  })();
   const color =
     k === "待决定"
       ? c.statusWarning
-      : k === "待查看"
-        ? c.statusSuccess
-        : c.foregroundMuted;
+      : moving
+        ? (c.accent ?? c.statusSuccess)
+        : k === "待查看"
+          ? c.statusSuccess
+          : c.foregroundMuted;
   return (
     <View style={{ marginBottom: 3 }}>
       <View
@@ -995,7 +1036,27 @@ function Row({
                 : (projects.get(a.workspace.key) ?? a.provider)}
             </Text>
             {k !== "稍后" ? (
-              <Text style={{ color, fontSize: 11 }}>{label}</Text>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 3,
+                  maxWidth: moving ? "66%" : undefined,
+                }}
+              >
+                {moving ? <WorkPulse color={color} reduced={reduced} /> : null}
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color,
+                    fontSize: 11,
+                    flexShrink: 1,
+                    fontWeight: moving ? "500" : "400",
+                  }}
+                >
+                  {label}
+                </Text>
+              </View>
             ) : null}
             <View
               style={{

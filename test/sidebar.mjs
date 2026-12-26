@@ -7,14 +7,17 @@ import Renderer, { act } from "react-test-renderer";
 import { change } from "../shared/model.ts";
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const req = createRequire(import.meta.url);
-function loadPicker(stubs) {
-  const js = ts.transpileModule(readFileSync("client/WakePicker.tsx", "utf8"), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
+function loadClient(stubs, name = "WakePicker") {
+  const js = ts.transpileModule(
+    readFileSync("client/" + name + ".tsx", "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+      },
     },
-  }).outputText;
+  ).outputText;
   const mod = {};
   new Function("exports", "require", js)(
     mod,
@@ -131,7 +134,8 @@ test("sidebar renders, settles one agent, skips running, snoozes, searches and r
       },
     },
   };
-  stubs["./client/WakePicker"] = loadPicker(stubs);
+  stubs["./client/WakePicker"] = loadClient(stubs);
+  stubs["./client/WorkPulse"] = loadClient(stubs, "WorkPulse");
   const js = ts.transpileModule(readFileSync("index.client.tsx", "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -189,6 +193,43 @@ test("sidebar renders, settles one agent, skips running, snoozes, searches and r
     const pressChip = async (label) =>
       act(async () => text(label).parent.props.onPress());
     const refresh = async () => act(async () => update({ marks: { ...db } }));
+    // A finished parent can still own busy children. Keep sibling chats out.
+    const child = {
+      ...agents[1],
+      id: "child",
+      ref: { key: "child", id: "child" },
+      parentAgentId: "one",
+    };
+    agents.push(child);
+    db = { one: { ready: 1 } };
+    await refresh();
+    assert.ok(text("Tide · 3"));
+    await searchFor("one");
+    const pulses = () =>
+      root.root.findAllByType(stubs["./client/WorkPulse"].WorkPulse).length;
+    assert.ok(text("工作中") && text("子任务进行中"));
+    assert.equal(pulses(), 1);
+    child.requiresAttention = true;
+    child.attentionReason = "permission";
+    await refresh();
+    assert.ok(text("待决定") && text("等确认"));
+    assert.equal(pulses(), 0);
+    child.requiresAttention = false;
+    child.status = "closed";
+    await refresh();
+    assert.ok(!text("工作中") && text("待查看"));
+    assert.equal(pulses(), 0);
+    child.status = "running";
+    db.one.pin = true;
+    await refresh();
+    assert.ok(text("置顶") && text("子任务进行中"));
+    assert.equal(pulses(), 1);
+    await searchFor("three");
+    assert.equal(pulses(), 0);
+    agents.splice(3);
+    db = {};
+    await searchFor("");
+    await refresh();
     // Pinning an existing single chat uses the native workspace on either host.
     const solo = {
       ...agents[0],
@@ -430,7 +471,7 @@ test("new clients retain the Tide command", async () => {
   }).outputText;
   const mod = {};
   new Function("exports", "require", js)(mod, (id) =>
-    id === "./client/WakePicker" ||
+    id.startsWith("./client/") ||
     id === "react-native" ||
     id.startsWith("@getpaseo/plugin/client")
       ? {
@@ -461,7 +502,7 @@ test("new clients retain the Tide command", async () => {
 });
 
 test("12-hour picker handles noon and midnight without changing the day", async () => {
-  const { WakePicker } = loadPicker({
+  const { WakePicker } = loadClient({
     "react-native": {
       Pressable: "Button",
       Text: "Text",

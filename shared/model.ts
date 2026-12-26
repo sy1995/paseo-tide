@@ -1,8 +1,10 @@
-import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-export type Agent = Pick<
-  PluginAgentSnapshot,
-  "id" | "status" | "attentionReason" | "requiresAttention" | "lastActivityAt"
->;
+export type { Agent } from "./activity.ts";
+import {
+  activity,
+  busyActivity,
+  type Agent,
+  type Activity,
+} from "./activity.ts";
 export const shelves = [
   "待决定",
   "置顶",
@@ -59,18 +61,18 @@ export function change(m: Mark, op: Action, now: number, until?: number): Mark {
         : { ...keep, ready: now };
   }
 }
-export function shelf(a: Agent, m: Mark, now: number): Shelf {
-  if (a.requiresAttention && a.attentionReason === "permission")
-    return "待决定";
+export function shelf(
+  a: Agent,
+  m: Mark,
+  now: number,
+  state: Activity = activity(a),
+): Shelf {
+  if (state === "approval") return "待决定";
   if (m.until !== undefined && (m.until === 0 || m.until > now)) return "稍后";
   if (m.settled) return "已处理";
-  if (
-    a.status === "error" ||
-    (a.requiresAttention && a.attentionReason === "error")
-  )
-    return "待决定";
+  if (state === "error") return "待决定";
   if (m.pin) return "置顶";
-  if (a.status === "running" || a.status === "initializing") return "工作中";
+  if (busyActivity(state)) return "工作中";
   return m.ready || m.woke || m.until !== undefined || a.requiresAttention
     ? "待查看"
     : "其他会话";

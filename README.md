@@ -19,6 +19,7 @@ In Settings → Sidebar → Sidebar view, choose **Tide**. On clients with the s
 ## Daily use
 
 - **Status** groups top-level conversations by what needs attention. Closed runtimes stay visible. Activity age appears in minutes, hours or days. Workspace pins do not inflate the count.
+- A pulsing dot marks active chats, including pinned ones. Tide follows visible subagent links across connected hosts and shows active children on the parent, even between turns. Background work also counts. Enable Reduce Motion for a static dot.
 - **Project** groups chats by project name. Select the filter icon beside search to narrow both lists and workspace pins. Select multiple values within a category, then combine categories. Filters and collapsed sections reset when the sidebar unmounts.
 - **Settled** keeps the last settlement per chat, including reopened conversations. ✓ moves the current chat to Settled and can open the next visible chat that needs you. Use the return arrow to bring it back.
 - **Clock** pins a conversation or snoozes it. Choose a preset, enter a duration or open **Date & time**. Tap the month heading to jump to a different year and month, then choose a day and local time. Snoozed rows show time to wake, a short weekday within the week, or a local date for later reminders. Reopen the picker to see or edit the exact time. Tomorrow and Monday use 09:00 on your device. New turns, completions or approvals on the plugin host can wake a snoozed chat early. No system notifications.
